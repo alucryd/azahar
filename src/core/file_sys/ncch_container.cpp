@@ -189,7 +189,19 @@ std::unique_ptr<FileUtil::IOFileBase> NCCHContainer::AutoOpenNCCHNCSD(
             }
         }
 
-        // 3rd: File not recognized
+#ifdef HAVE_ORE
+        // 3rd: ORE file, read through libsmelt
+        if (FileUtil::OreReadIOFile::IsOreIOFile(file.get())) {
+            file = std::make_unique<FileUtil::OreReadIOFile>(std::move(file));
+            if (has_ncch_magic(file.get())) {
+                return file;
+            } else {
+                continue;
+            }
+        }
+#endif
+
+        // Last: File not recognized
         return std::make_unique<FileUtil::NullIOFile>();
     }
 }

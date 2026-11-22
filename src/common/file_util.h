@@ -308,6 +308,7 @@ public:
         Z3DSWriteIOFile,
         Z3DSReadIOFile,
         TarIOFile,
+        OreReadIOFile,
 
         MAX,
     };
@@ -338,6 +339,7 @@ public:
             "Z3DSWriteIOFile",
             "Z3DSReadIOFile",
             "TarIOFile",
+            "OreReadIOFile",
         }};
 
         std::string ret;

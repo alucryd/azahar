@@ -38,6 +38,8 @@ if (BSD STREQUAL "OpenBSD")
 endif()
 
 option(ENABLE_LIBRETRO "Build as a LibRetro core" OFF)
+option(ORE "Read ORE content through libsmelt; set SMELT_DIR to oxyromon's crates/smelt-rs, built with cargo build --release" OFF)
+set(SMELT_DIR "" CACHE PATH "oxyromon's crates/smelt-rs, for ORE")
 
 # Some submodules like to pick their own default build type if not specified.
 # Make sure we default to Release build type always, unless the generator has custom types.

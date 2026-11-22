@@ -7,6 +7,9 @@
 #include <cryptopp/sha.h>
 #include <zstd.h>
 #include <zstd_seekable.h>
+#ifdef HAVE_ORE
+#include <smelt.h>
+#endif
 
 #include "common/alignment.h"
 #include "common/archives.h"
@@ -970,6 +973,144 @@ void Z3DSReadIOFile::serialize(Archive& ar, const unsigned int) {
     is_serializing = false;
 }
 
+#ifdef HAVE_ORE
+bool OreReadIOFile::IsOreIOFile(IOFileBase* underlying_file) {
+    u32 magic = 0;
+    return underlying_file->ReadAtArray<u32>(&magic, 1, 0) == sizeof(magic) &&
+           magic == MakeMagic('O', 'R', 'E', '1');
+}
+
+OreReadIOFile::OreReadIOFile() {
+    Child() = std::make_unique<NullIOFile>();
+}
+
+OreReadIOFile::OreReadIOFile(std::unique_ptr<IOFileBase>&& underlying_file) {
+    Child() = std::move(underlying_file);
+    OpenIngot();
+}
+
+OreReadIOFile::~OreReadIOFile() {
+    this->Close();
+}
+
+void OreReadIOFile::OpenIngot() {
+    const std::string& path = Child()->Filename();
+    m_good = smelt_open(path.c_str(), nullptr, &ingot) == SMELT_OK &&
+             smelt_logical_size(ingot, &size) == SMELT_OK;
+    if (!m_good) {
+        LOG_ERROR(Common_Filesystem, "ORE {}: {}", path, smelt_last_error());
+        smelt_close(ingot);
+        ingot = nullptr;
+        size = 0;
+    }
+}
+
+bool OreReadIOFile::Close() {
+    smelt_close(ingot);
+    ingot = nullptr;
+    m_good = false;
+    return Child()->Close();
+}
+
+u64 OreReadIOFile::GetSize() const {
+    return size;
+}
+
+bool OreReadIOFile::Resize(u64 size) {
+    // Read-only
+    UNIMPLEMENTED();
+    return false;
+}
+
+bool OreReadIOFile::IsGood() const {
+    return m_good;
+}
+
+bool OreReadIOFile::Open() {
+    // Opened by the constructor, as Z3DSReadIOFile is
+    UNIMPLEMENTED();
+    return false;
+}
+
+std::size_t OreReadIOFile::ReadImpl(void* data, std::size_t length, std::size_t data_size) {
+    std::size_t read = ReadAtImpl(data, length * data_size, pos);
+    if (read == std::numeric_limits<std::size_t>::max()) {
+        return read;
+    }
+    pos += read;
+    return read / data_size;
+}
+
+std::size_t OreReadIOFile::ReadAtImpl(void* data, std::size_t byte_count, std::size_t offset) {
+    if (!ingot) {
+        m_good = false;
+        return std::numeric_limits<std::size_t>::max();
+    }
+    // A read running past the end returns what is there, as fread does
+    if (offset >= size) {
+        return 0;
+    }
+    std::size_t len = static_cast<std::size_t>(std::min<u64>(byte_count, size - offset));
+
+    std::scoped_lock lock(read_mutex);
+    if (smelt_read(ingot, offset, static_cast<uint8_t*>(data), len) != SMELT_OK) {
+        LOG_ERROR(Common_Filesystem, "ORE {}: {}", Child()->Filename(), smelt_last_error());
+        m_good = false;
+        return 0;
+    }
+    return len;
+}
+
+std::size_t OreReadIOFile::WriteImpl(const void* data, std::size_t length, std::size_t data_size) {
+    // Read-only
+    UNIMPLEMENTED();
+    return 0;
+}
+
+bool OreReadIOFile::Seek(s64 off, int origin) {
+    s64 start = 0;
+    switch (origin) {
+    case SEEK_SET:
+        start = 0;
+        break;
+    case SEEK_CUR:
+        start = static_cast<s64>(pos);
+        break;
+    case SEEK_END:
+        start = static_cast<s64>(size);
+        break;
+    default:
+        return false;
+    }
+    s64 new_pos = start + off;
+    if (new_pos < 0)
+        return false;
+    pos = static_cast<u64>(new_pos);
+    return true;
+}
+
+u64 OreReadIOFile::Tell() const {
+    return pos;
+}
+
+std::unique_ptr<IOFileBase> OreReadIOFile::OpenCopy() const {
+    std::unique_ptr<OreReadIOFile> ret = std::make_unique<OreReadIOFile>();
+    ret->Child() = Child()->OpenCopy();
+    ret->OpenIngot();
+    return ret;
+}
+
+template <class Archive>
+void OreReadIOFile::serialize(Archive& ar, const unsigned int) {
+    ar& boost::serialization::base_object<IOFileBase>(*this);
+    // The child reopens the .ore by name; the ingot follows it
+    if (Archive::is_loading::value) {
+        OpenIngot();
+    }
+    ar & pos;
+}
+#endif
+
 } // namespace FileUtil
 
 SERIALIZE_EXPORT_IMPL(FileUtil::NullIOFile);
@@ -977,3 +1118,6 @@ SERIALIZE_EXPORT_IMPL(FileUtil::SubIOFile);
 SERIALIZE_EXPORT_IMPL(FileUtil::CryptoIOFile);
 SERIALIZE_EXPORT_IMPL(FileUtil::Z3DSReadIOFile);
 SERIALIZE_EXPORT_IMPL(FileUtil::Z3DSWriteIOFile);
+#ifdef HAVE_ORE
+SERIALIZE_EXPORT_IMPL(FileUtil::OreReadIOFile);
+#endif

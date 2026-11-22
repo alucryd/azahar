@@ -14,6 +14,10 @@
 #include "common/common_types.h"
 #include "common/file_util.h"
 #include "common/zstd_compression.h"
+#ifdef HAVE_ORE
+#include <mutex>
+struct smelt_ingot;
+#endif
 
 namespace FileUtil {
 
@@ -384,6 +388,62 @@ private:
     friend class boost::serialization::access;
     bool is_serializing = false;
 };
+
+#ifdef HAVE_ORE
+/**
+ * Read-only view of the image an ORE (oxyromon's disc and ROM format) holds,
+ * read through libsmelt. The child is the .ore file itself: libsmelt opens it
+ * again by name, and the child carries that name through savestates.
+ */
+class OreReadIOFile : public IOFileBase {
+public:
+    static bool IsOreIOFile(IOFileBase* underlying_file);
+
+    OreReadIOFile();
+
+    OreReadIOFile(std::unique_ptr<IOFileBase>&& underlying_file);
+
+    ~OreReadIOFile();
+
+    bool Close() override;
+
+    u64 GetSize() const override;
+
+    bool Resize(u64 size) override;
+
+    bool IsGood() const override;
+
+    bool Seek(s64 off, int origin) override;
+    u64 Tell() const override;
+
+    std::unique_ptr<IOFileBase> OpenCopy() const override;
+
+private:
+    bool Open() override;
+
+    std::size_t ReadImpl(void* data, std::size_t length, std::size_t data_size) override;
+    std::size_t ReadAtImpl(void* data, std::size_t byte_count, std::size_t offset) override;
+    std::size_t WriteImpl(const void* data, std::size_t length, std::size_t data_size) override;
+
+    IOType::Type MyType() const override {
+        return IOType::Type::OreReadIOFile;
+    }
+
+    /// Opens the ingot from the child's file name
+    void OpenIngot();
+
+    smelt_ingot* ingot = nullptr;
+    u64 size = 0;
+    u64 pos = 0;
+    bool m_good = false;
+    // libsmelt reads an ingot from one thread at a time
+    std::mutex read_mutex;
+
+    template <class Archive>
+    void serialize(Archive& ar, const unsigned int);
+    friend class boost::serialization::access;
+};
+#endif
 } // namespace FileUtil
 
 BOOST_CLASS_EXPORT_KEY(FileUtil::NullIOFile)
@@ -391,3 +451,6 @@ BOOST_CLASS_EXPORT_KEY(FileUtil::SubIOFile)
 BOOST_CLASS_EXPORT_KEY(FileUtil::CryptoIOFile)
 BOOST_CLASS_EXPORT_KEY(FileUtil::Z3DSWriteIOFile)
 BOOST_CLASS_EXPORT_KEY(FileUtil::Z3DSReadIOFile)
+#ifdef HAVE_ORE
+BOOST_CLASS_EXPORT_KEY(FileUtil::OreReadIOFile)
+#endif

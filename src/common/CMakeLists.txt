@@ -176,6 +176,18 @@ if (BACKTRACE_LIBRARY AND ${CMAKE_SYSTEM_NAME} STREQUAL "Linux" AND CMAKE_CXX_CO
     target_compile_definitions(citra_common PRIVATE CITRA_LINUX_GCC_BACKTRACE)
 endif()
 
+if (ORE)
+    # A Rust staticlib built for the host, so linux only for now; the
+    # libraries after it are libstd's, from rustc --print native-static-libs.
+    # PUBLIC: file_derived.h declares OreReadIOFile under HAVE_ORE
+    if (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "ORE is wired for linux only; the other platforms need libsmelt's native-static-libs for their own libc")
+    endif()
+    target_compile_definitions(citra_common PUBLIC HAVE_ORE)
+    target_include_directories(citra_common PRIVATE "${SMELT_DIR}/include")
+    target_link_libraries(citra_common PUBLIC "${SMELT_DIR}/target/release/libsmelt.a" pthread dl m rt util)
+endif()
+
 if (USE_SYSTEM_XXHASH)
     target_link_libraries(citra_common PUBLIC xxhash)
 else()
